@@ -11,13 +11,15 @@ import {
   Megaphone,
   Globe,
   ReceiptText,
-  Share2
+  Share2,
+  BookMarked
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const adminNavItems = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/magazine", label: "Magazine", icon: BookOpen },
+  { href: "/admin/magazine/digital-editions", label: "Digital Editions", icon: BookMarked },
   { href: "/admin/members", label: "Members", icon: Users },
   { href: "/admin/ads", label: "Ads", icon: Megaphone },
   { href: "/admin/advertising", label: "Advertising", icon: ReceiptText },
@@ -34,8 +36,11 @@ export function AdminSidebar() {
     <aside className="w-64 min-h-[calc(100vh-4rem)] bg-background border-r shrink-0 hidden md:block">
       <nav className="p-4 space-y-1">
         {adminNavItems?.map((item) => {
-          const isActive = pathname === item?.href || 
-            (item?.href !== "/admin" && pathname?.startsWith(item?.href));
+          const isActive = pathname === item?.href ||
+            (item?.href === "/admin/magazine"
+              ? pathname?.startsWith("/admin/magazine/") &&
+                !pathname?.startsWith("/admin/magazine/digital-editions")
+              : item?.href !== "/admin" && pathname?.startsWith(item?.href));
           return (
             <Link
               key={item?.href}

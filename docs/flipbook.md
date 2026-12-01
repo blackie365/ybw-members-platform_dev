@@ -100,6 +100,39 @@ Next in development). If `STORAGE_VPS_ROOT` is set it writes to
 `$STORAGE_VPS_ROOT/magazine-flipbooks` instead, which is the production layout
 where nginx serves `/uploads` from disk. Override with `--out`.
 
+### Publishing from the admin panel
+
+Editors do not need the CLI. Sign in as an admin and open
+**Admin → Digital Editions** (`/admin/magazine/digital-editions`):
+
+1. Export the issue PDF from InDesign (screen settings are enough; the print
+   master works too).
+2. Choose the PDF, enter the issue label, publish date and (optional) cover
+   line. The slug is suggested from the label.
+3. For image-only adverts, add their page numbers in **Ad page links** — one
+   per line, e.g. `14 = https://advertiser.co.uk | Advertiser name`. A page
+   with just a number gets the generic `/advertise` CTA; pages you leave out
+   get no advert badge.
+4. Press **Upload and publish**. The PDF is stored outside the public web root
+   and a detached worker renders it in the background (typically 3–6 minutes).
+   The page polls and shows the live conversion log.
+5. The edition appears at `/magazine/flip` as soon as it finishes; the page also
+   links straight to the viewer. Publishing the issue in the editor then makes
+   `/new-edition` point its hero at the flipbook — matching is by slug, then by
+   publish month.
+
+One conversion runs at a time. Uploads are capped at 250 MB, jobs time out after
+30 minutes, and a failed job leaves its source PDF and log in the jobs folder so
+it can be diagnosed. The **Published editions** list on the same page can open or
+delete an edition (deleting removes its page images and PDFs from the server).
+
+Server requirements (one-time, already provisioned on the VPS):
+
+- `poppler-utils` (`pdfinfo`, `pdftoppm`, `pdftotext`) on `PATH`.
+- nginx `client_max_body_size` of at least 250 MB for the admin route.
+- Job files live in `$STORAGE_VPS_ROOT/../flipbook-jobs` — beside, not inside,
+  the publicly served `uploads` tree. Override with `FLIPBOOK_JOBS_DIR`.
+
 ## 3. Read it
 
 - `/magazine/flip/<slug>` — the viewer
@@ -181,7 +214,6 @@ inventory that does not depend on the printed pages. Configure it with
 
 ## 6. Not built yet
 
-- Admin upload/publish screen (currently a CLI step).
 - Batch conversion of the 18-year archive.
 - Per-issue analytics (page views, dwell time, hotspot clicks).
 - Per-advertiser click reporting.
