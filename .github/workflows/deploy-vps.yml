@@ -264,6 +264,37 @@ jobs:
           echo "MAIN_PID=$MAINPID" | tee -a "$LOG"
           echo "=== $(date -Is): deploy OK <== ($OLDREV -> $NEWREV, pid=$MAINPID)" | tee -a "$LOG"
 
+          echo "[6d/7] prune old releases (keep current + 3 previous)" | tee -a "$LOG"
+          # Every deploy writes a ~3 GB release. Before this retention existed
+          # they accumulated until the host hit 94%, Kubernetes raised
+          # DiskPressure and evicted the Ghost/MySQL pods (1 Dec 2026). Keep the
+          # release we just promoted plus the three newest previous ones; the
+          # path + SHA guards below mean this can only ever remove real release
+          # directories directly under $RELEASES.
+          RETAIN_PREVIOUS=3
+          PRUNED=0
+          while IFS= read -r OLDREL; do
+            [ -n "$OLDREL" ] || continue
+            RELBASE=$(basename "$OLDREL")
+            if [ "$(dirname "$OLDREL")" != "$RELEASES" ]; then
+              echo "  skip (not a direct child): $OLDREL" | tee -a "$LOG"
+              continue
+            fi
+            if ! printf '%s' "$RELBASE" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "  skip (not a release sha): $OLDREL" | tee -a "$LOG"
+              continue
+            fi
+            if [ "$(readlink -f "$CURRENT" 2>/dev/null)" = "$(readlink -f "$OLDREL")" ]; then
+              echo "  skip (current release): $OLDREL" | tee -a "$LOG"
+              continue
+            fi
+            echo "  pruning $OLDREL ($(du -sh "$OLDREL" 2>/dev/null | cut -f1))" | tee -a "$LOG"
+            sudo /bin/rm -rf "$OLDREL"
+            PRUNED=$((PRUNED + 1))
+          done < <(ls -1dt "$RELEASES"/*/ 2>/dev/null | sed 's:/*$::' | grep -vx "$RELEASEDIR" | tail -n +$((RETAIN_PREVIOUS + 1)))
+          echo "  pruned $PRUNED old release(s)" | tee -a "$LOG"
+          du -sh "$RELEASES" 2>/dev/null | tee -a "$LOG" || true
+
           echo "[7/7] clean up staged worktree" | tee -a "$LOG"
           sudo git -C "$APPDIR" worktree remove --force "$STAGEDIR" 2>/dev/null || true
           sudo git -C "$APPDIR" worktree prune 2>/dev/null || true
@@ -333,5 +364,34 @@ jobs:
           sudo /bin/systemctl --no-pager is-active ybw-social-queue.timer
           sudo /bin/systemctl --no-pager is-enabled ybw-social-queue.timer
           sudo /bin/systemctl --no-pager list-timers ybw-social-queue.timer
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+
+      - name: Install + enable daily disk check timer
+        run: |
+          set -euo pipefail
+          APPDIR=/srv/ybw-frontend
+          # Emails the editors once host disk passes 85% used, so Kubernetes
+          # never has to evict Ghost/MySQL for DiskPressure again. Recovery
+          # from the 1 Dec 2026 eviction was manual; this is the early warning.
+          sudo /bin/tee /etc/systemd/system/ybw-disk-check.service \
+            < "$APPDIR/deploy/ybw-disk-check.service" >/dev/null
+          sudo /bin/tee /etc/systemd/system/ybw-disk-check.timer \
+            < "$APPDIR/deploy/ybw-disk-check.timer" >/dev/null
+          sudo /bin/chown root:root /etc/systemd/system/ybw-disk-check.{service,timer}
+          sudo /bin/chmod 0644 /etc/systemd/system/ybw-disk-check.{service,timer}
+
+          printf 'CRON_SECRET=%s\n' "${CRON_SECRET}" | sudo /bin/tee /etc/ybw-disk-check.env >/dev/null
+          sudo /bin/chown root:root /etc/ybw-disk-check.env
+          sudo /bin/chmod 600 /etc/ybw-disk-check.env
+
+          sudo /bin/systemctl daemon-reload
+          sudo /bin/systemctl enable ybw-disk-check.timer
+          sudo /bin/systemctl start  ybw-disk-check.timer
+
+          echo "disk check timer state:"
+          sudo /bin/systemctl --no-pager is-active ybw-disk-check.timer
+          sudo /bin/systemctl --no-pager is-enabled ybw-disk-check.timer
+          sudo /bin/systemctl --no-pager list-timers ybw-disk-check.timer
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}

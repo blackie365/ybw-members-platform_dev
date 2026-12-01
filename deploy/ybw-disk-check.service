@@ -1,0 +1,22 @@
+# YBW daily disk-space guard.
+#
+# On 1 Dec 2026 the VPS filled to 94% (mostly stale app releases), Kubernetes
+# raised DiskPressure and evicted the Ghost CMS and MySQL pods. The site looked
+# like it had lost all content even though the data was safe. This unit asks the
+# app to check free space and email the editors before that happens again.
+#
+# CRON_SECRET is loaded from /etc/ybw-disk-check.env (written by the deploy
+# workflow from the GitHub Actions secret, mode 0600, rotated per deploy).
+[Unit]
+Description=Email an alert when the YBW server disk is nearly full
+After=network-online.target ybw-frontend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/ybw-disk-check.env
+ExecStart=/usr/bin/curl -fsS -o /tmp/ybw-disk-check-response.json -w "HTTP %%{http_code}\n" -X POST -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" --data "{}" http://127.0.0.1:3003/api/cron/disk-check
+# curl -f makes HTTP >= 400 a nonzero exit so a failed check fails the unit.
+
+[Install]
+WantedBy=multi-user.target
