@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: process.env.FLIPBOOK_LOCAL_PREVIEW === '1' && process.env.NODE_ENV !== 'production'
+    ? '.next-flipbook'
+    : '.next',
   poweredByHeader: false,
   compress: true,
   staticPageGenerationTimeout: 180,

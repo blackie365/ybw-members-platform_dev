@@ -7,6 +7,7 @@ import { Providers } from '@/app/providers';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { getPosts } from "@/lib/ghost";
 import { ReaderAwareSiteChrome } from "@/components/magazine/ReaderAwareSiteChrome";
+import { isLocalFlipbookPreview } from '@/lib/flipbook-local';
 import './globals.css';
 
 const playfair = Playfair_Display({
@@ -80,6 +81,15 @@ export default async function RootLayout({
   children
 
 }: Readonly<{children: React.ReactNode;}>) {
+  if (isLocalFlipbookPreview()) {
+    return (
+      <html lang="en" className="bg-black">
+        <body className="m-0 min-h-screen bg-black font-sans antialiased">
+          {children}
+        </body>
+      </html>
+    );
+  }
   const trendingPostsPromise = getPosts({
     limit: 8,
     filter: "published_at:>='2024-01-01'",

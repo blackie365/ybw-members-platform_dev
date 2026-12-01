@@ -10,6 +10,8 @@ import { fixMagazineImageUrl, fixIssuuEmbedUrl } from '@/lib/magazine-utils';
 import { getMagazineReadStore } from '@/features/magazine/server/read-store';
 import { editionRecordsMatch } from '@/features/magazine/domain/edition-match';
 import { deriveIssueSlug } from '@/features/magazine/domain/builder-to-reader';
+import { listFlipbooks } from '@/features/flipbook/server/manifest';
+import { findFlipbookForIssue } from '@/features/flipbook/domain/match';
 
 export const revalidate = 600;
 
@@ -146,10 +148,11 @@ function humanizeEditionTitle(issue: any): string {
 
 export default async function NewEditionPage() {
   const store = getMagazineReadStore();
-  const [{ issues, liveIssue }, ghostPosts, readerEditions] = await Promise.all([
+  const [{ issues, liveIssue }, ghostPosts, readerEditions, flipbooks] = await Promise.all([
     loadEditionContext(),
     getPosts({ limit: 1, filter: "featured:true" }),
-    store.listReaderEditions()
+    store.listReaderEditions(),
+    listFlipbooks(),
   ]);
 
   const exactLiveReaderEdition = liveIssue
@@ -175,6 +178,12 @@ export default async function NewEditionPage() {
     preferredMatchedEdition ??
     readerEditions[0] ??
     null;
+  // The converted print edition is the fidelity view; the structured reader
+  // remains the alternate format. The hero only points at a flipbook that
+  // matches the live issue, while the section can showcase the newest
+  // converted edition even if the live issue has not been converted yet.
+  const liveFlipbook = liveIssue ? findFlipbookForIssue(liveIssue, flipbooks) : null;
+  const featuredFlipbook = liveFlipbook ?? flipbooks[0] ?? null;
   const matchedLatestLegacyIssue = latestReaderEdition
     ? issues.find((issue) => (
         ((liveIssue?.id && latestReaderEdition.issueId && String(latestReaderEdition.issueId) === String(liveIssue.id)) ||
@@ -197,13 +206,41 @@ export default async function NewEditionPage() {
   // The archive is for *past* editions: newest first, and never a second copy of the
   // edition already sitting in the hero above.
   const archiveIssues = issues
-    .filter((issue) => Boolean(issue.flipbookUrl || issue.pdfUrl))
+    .filter((issue) => Boolean(issue.flipbookUrl || issue.pdfUrl || findFlipbookForIssue(issue, flipbooks)))
     .filter((issue) => !liveIssue || String(issue.id) !== String(liveIssue.id))
     .sort((left, right) => getTimestamp(right.publishDate) - getTimestamp(left.publishDate));
   const featuredPost = ghostPosts[0];
 
   if (!liveIssue) {
     console.warn('[NewEditionPage] No latest issue found');
+    // The database can be empty (or briefly unavailable) while the converted
+    // editions are still on disk. Never dead-end a "New Edition" link when a
+    // flipbook exists.
+    if (featuredFlipbook) {
+      return (
+        <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[#050505] p-6 text-center text-white">
+          <p className="text-[10px] uppercase tracking-[0.28em] text-accent">Latest Digital Edition</p>
+          <h1 className="font-serif text-4xl sm:text-5xl">
+            {featuredFlipbook.issueLabel || featuredFlipbook.title}
+          </h1>
+          <p className="max-w-md text-sm text-zinc-400">
+            {featuredFlipbook.pageCount} pages, exactly as printed.
+          </p>
+          <div className="flex flex-col items-center gap-3 sm:flex-row">
+            <Link
+              href={`/magazine/flip/${featuredFlipbook.slug}`}
+              className="inline-flex items-center gap-2 rounded-full bg-[#A3413A] px-7 py-3 text-sm font-medium text-white transition-colors hover:bg-[#8c352f]"
+            >
+              Read the Flipbook
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link href="/magazine/flip" className="text-sm text-zinc-400 underline-offset-4 hover:text-white hover:underline">
+              All editions
+            </Link>
+          </div>
+        </main>
+      );
+    }
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-4">
         <h2 className="font-serif text-2xl mb-4">Latest Edition</h2>
@@ -266,16 +303,24 @@ export default async function NewEditionPage() {
 
               <div className="mt-10 flex flex-col gap-4 sm:flex-row">
                 <Button asChild size="lg" className="h-auto rounded-none border-none bg-[#A3413A] px-8 py-6 text-lg text-white shadow-xl transition-all duration-300 hover:bg-white hover:text-[#A3413A]">
-                  <Link href={featuredEditionUrl}>
-                    Open Digital Reader
+                  <Link href={liveFlipbook ? `/magazine/flip/${liveFlipbook.slug}` : featuredEditionUrl}>
+                    {liveFlipbook ? 'Read the Flipbook' : 'Open Digital Reader'}
                     <ArrowRight className="ml-2 h-5 w-5" />
                   </Link>
                 </Button>
-                <Button asChild size="lg" variant="outline" className="h-auto rounded-none border-white/15 bg-transparent px-8 py-6 text-lg text-white hover:bg-white hover:text-[#050505]">
-                  <Link href="#edition-archive">
-                    Browse Archive
-                  </Link>
-                </Button>
+                {liveFlipbook ? (
+                  <Button asChild size="lg" variant="outline" className="h-auto rounded-none border-white/15 bg-transparent px-8 py-6 text-lg text-white hover:bg-white hover:text-[#050505]">
+                    <Link href={featuredEditionUrl}>
+                      Digital Reader
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button asChild size="lg" variant="outline" className="h-auto rounded-none border-white/15 bg-transparent px-8 py-6 text-lg text-white hover:bg-white hover:text-[#050505]">
+                    <Link href="#edition-archive">
+                      Browse Archive
+                    </Link>
+                  </Button>
+                )}
               </div>
 
               <div className="mt-12 flex flex-wrap items-center gap-6 text-sm text-zinc-500">
@@ -317,16 +362,24 @@ export default async function NewEditionPage() {
                 <div className="flex flex-col justify-between gap-4">
                   <div className="rounded-[1.6rem] border border-white/10 bg-white/[0.04] p-5 backdrop-blur-sm">
                     <p className="text-[10px] uppercase tracking-[0.2em] text-accent">Primary Experience</p>
-                    <h2 className="mt-3 font-serif text-xl font-medium text-white">Digital Reader</h2>
+                    <h2 className="mt-3 font-serif text-xl font-medium text-white">
+                      {liveFlipbook ? 'Flipbook' : 'Digital Reader'}
+                    </h2>
                     <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-                      Open the latest edition in our premium digital reader, designed for elegant on-screen reading rather than a print replica.
+                      {liveFlipbook
+                        ? 'Every page exactly as it was printed — turn the pages, zoom in and download the issue.'
+                        : 'Open the latest edition in our premium digital reader, designed for elegant on-screen reading rather than a print replica.'}
                     </p>
                   </div>
                   <div className="rounded-[1.6rem] border border-white/10 bg-white/[0.04] p-5 backdrop-blur-sm">
                     <p className="text-[10px] uppercase tracking-[0.2em] text-accent">Alternate Format</p>
-                    <h2 className="mt-3 font-serif text-xl font-medium text-white">Flipping Book</h2>
+                    <h2 className="mt-3 font-serif text-xl font-medium text-white">
+                      {liveFlipbook ? 'Digital Reader' : 'Flipbook'}
+                    </h2>
                     <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-                      The familiar page-turning version remains available below for readers who prefer a more print-led format.
+                      {liveFlipbook
+                        ? 'Prefer a searchable, reflowed reading view? The digital reader presents the same issue in a modern layout.'
+                        : 'The page-turning version of each issue is available in the digital edition archive below.'}
                     </p>
                   </div>
                 </div>
@@ -336,7 +389,56 @@ export default async function NewEditionPage() {
         </div>
       </section>
 
-      {flipbookEmbedUrl && (
+      {featuredFlipbook ? (
+        <section id="flipbook" className="border-b border-zinc-200 bg-white py-24 text-zinc-900 scroll-mt-24">
+          <div className="mx-auto max-w-6xl px-6 lg:px-8">
+            <div className="mb-10 text-center">
+              <h2 className="font-serif text-3xl font-medium sm:text-4xl">The Complete Edition, Page for Page</h2>
+              <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg">
+                Every feature, interview and advert exactly as it was printed. Turn the pages, zoom in
+                and download the issue to read offline.
+              </p>
+            </div>
+
+            <div className="grid items-center gap-10 rounded-[2rem] border border-zinc-200 bg-white p-6 shadow-[0_30px_110px_rgba(0,0,0,0.12)] sm:p-10 lg:grid-cols-[0.42fr_0.58fr]">
+              <Link
+                href={`/magazine/flip/${featuredFlipbook.slug}`}
+                className="group relative mx-auto block w-full max-w-[320px] overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-lg"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={featuredFlipbook.coverImage}
+                  alt={`${featuredFlipbook.issueLabel || featuredFlipbook.title} cover`}
+                  className="aspect-[3/4] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                />
+              </Link>
+
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.22em] text-[#A3413A]">
+                  {featuredFlipbook.issueLabel || 'Latest Edition'}
+                </p>
+                <h3 className="mt-3 font-serif text-2xl font-medium sm:text-3xl">
+                  {featuredFlipbook.title}
+                </h3>
+                <p className="mt-3 text-sm text-zinc-500">
+                  {featuredFlipbook.pageCount} pages · print-faithful digital edition
+                </p>
+                <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <Button asChild size="lg" className="h-auto rounded-none bg-[#A3413A] px-8 py-5 text-lg text-white hover:bg-[#8c352f]">
+                    <Link href={`/magazine/flip/${featuredFlipbook.slug}`}>
+                      Open the Flipbook
+                      <ArrowRight className="ml-2 h-5 w-5" />
+                    </Link>
+                  </Button>
+                  <Link href="#edition-archive" className="text-sm font-medium text-zinc-600 underline-offset-4 hover:text-[#A3413A] hover:underline">
+                    Browse past editions
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : flipbookEmbedUrl ? (
         <section id="classic-flipbook" className="border-b border-zinc-200 bg-white py-24 text-zinc-900 scroll-mt-24">
           <div className="mx-auto max-w-6xl px-6 lg:px-8">
             <div className="mb-10 text-center">
@@ -361,7 +463,7 @@ export default async function NewEditionPage() {
             </div>
           </div>
         </section>
-      )}
+      ) : null}
 
       {/* Ghost Post Featured Story Section */}
       {featuredPost && (
@@ -442,6 +544,7 @@ export default async function NewEditionPage() {
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
             {archiveIssues.map((issue: any) => {
               const dateLabel = formatEditionDate(issue.publishDate);
+              const matchedFlipbook = findFlipbookForIssue(issue, flipbooks);
               return (
               <div key={issue.id} className="group relative flex flex-col bg-card rounded-2xl border border-border overflow-hidden shadow-sm transition-all duration-300 hover:shadow-md hover:-translate-y-1 items-center text-center">
                 <div className="relative w-full max-w-[280px] aspect-[3/4] overflow-hidden block mt-6">
@@ -479,7 +582,11 @@ export default async function NewEditionPage() {
                   
                   <div className="mt-auto flex flex-col gap-2 w-full">
                     <div className="grid grid-cols-2 gap-2">
-                      {issue.pdfUrl ? (
+                      {matchedFlipbook ? (
+                        <Button variant="secondary" size="sm" className="col-span-2 rounded-full text-[10px] h-8" asChild>
+                          <Link href={`/magazine/flip/${matchedFlipbook.slug}`}>Read Flipbook</Link>
+                        </Button>
+                      ) : issue.pdfUrl ? (
                         <Button variant="secondary" size="sm" className="rounded-full text-[10px] h-8" asChild>
                           <Link href={issue.pdfUrl} target="_blank" rel="noreferrer">PDF</Link>
                         </Button>
