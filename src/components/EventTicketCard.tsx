@@ -5,118 +5,34 @@ import { useAuth } from '@/lib/AuthContext';
 import { useRouter } from 'next/navigation';
 import { getEventMetadata } from '@/app/actions/eventActions';
 import { signUpUrlFor } from '@/lib/signup-intent';
+import { isEventMember, resolveEventPrice, type EventPrice } from '@/lib/event-pricing';
 
 export function EventTicketCard({ post }: { post: any }) {
   const [loading, setLoading] = useState(false);
-  const [priceData, setPriceData] = useState({
-    amount: 5000, // Default £50
-    standardAmount: 5000,
-    display: '£50',
-    isFree: false,
-    source: 'default',
-    hasMemberDiscount: false
-  });
+  const [priceData, setPriceData] = useState<EventPrice | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [guestInfo, setGuestInfo] = useState('');
   
-  const { user, isPremium } = useAuth();
+  const { user, profile } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
+    let cancelled = false;
     async function resolvePrice() {
-      // 1. Try to get price from Firestore first (The Robust Way)
+      setPriceData(null);
       const metadata = await getEventMetadata(post.slug);
-      
-      if (metadata.success && metadata.data?.price !== undefined) {
-        let activePrice = metadata.data.price;
-        let hasMemberDiscount = false;
-        
-        // Apply member discount if they are signed in and a member price exists
-        if (user && metadata.data.memberPrice !== undefined) {
-          activePrice = metadata.data.memberPrice;
-          hasMemberDiscount = true;
-        }
-
-        setPriceData({
-          amount: activePrice * 100,
-          standardAmount: metadata.data.price * 100,
-          display: activePrice === 0 ? 'Free' : `£${activePrice}`,
-          isFree: activePrice === 0,
-          source: 'firestore',
-          hasMemberDiscount
-        });
-        return;
-      }
-
-      // 2. Fallback to Ghost Tags (The Easy Way)
-      if (post.tags) {
-        const priceTag = post.tags.find((t: any) => 
-          t.slug.includes('ticket-price') || 
-          t.name.toLowerCase().includes('ticket price')
-        );
-        const memberPriceTag = post.tags.find((t: any) => 
-          t.slug.includes('member-price') || 
-          t.name.toLowerCase().includes('member price')
-        );
-
-        if (priceTag) {
-          const slugMatch = priceTag.slug.match(/ticket-price-([a-z0-9]+)/i);
-          const nameMatch = priceTag.name.match(/ticket price ([a-z0-9]+)/i);
-          const priceString = (slugMatch?.[1] || nameMatch?.[1] || priceTag.slug.split('-').pop())?.toLowerCase();
-
-          let standardNumericPrice = 0;
-          let isFree = false;
-
-          if (priceString === 'free') {
-            isFree = true;
-          } else if (priceString) {
-            const digits = priceString.match(/\d+/);
-            if (digits) {
-              standardNumericPrice = parseInt(digits[0], 10);
-            }
-          }
-
-          let activePrice = standardNumericPrice;
-          let hasMemberDiscount = false;
-
-          // If signed in and there's a member price tag
-          if (user && memberPriceTag) {
-            const memSlugMatch = memberPriceTag.slug.match(/member-price-([a-z0-9]+)/i);
-            const memNameMatch = memberPriceTag.name.match(/member price ([a-z0-9]+)/i);
-            const memPriceString = (memSlugMatch?.[1] || memNameMatch?.[1] || memberPriceTag.slug.split('-').pop())?.toLowerCase();
-            
-            if (memPriceString === 'free') {
-              activePrice = 0;
-              hasMemberDiscount = true;
-            } else if (memPriceString) {
-              const memDigits = memPriceString.match(/\d+/);
-              if (memDigits) {
-                activePrice = parseInt(memDigits[0], 10);
-                hasMemberDiscount = true;
-              }
-            }
-          }
-
-          setPriceData({
-            amount: isFree ? 0 : activePrice * 100,
-            standardAmount: isFree ? 0 : standardNumericPrice * 100,
-            display: isFree ? 'Free' : `£${activePrice}`,
-            isFree: isFree || activePrice === 0,
-            source: 'tag',
-            hasMemberDiscount
-          });
-        }
+      if (!cancelled && metadata.success && metadata.data?.ticketCardEnabled && metadata.data.status === 'published') {
+        setPriceData(resolveEventPrice(metadata.data, post.tags || [], Boolean(user && profile && isEventMember({ ...profile }))));
       }
     }
+    void resolvePrice();
+    return () => { cancelled = true; };
+  }, [post.slug, post.tags, profile, user]);
 
-    resolvePrice();
-  }, [post.slug, post.tags, isPremium, user]);
-
-  const { amount: priceAmount, standardAmount, display: displayPrice, isFree, hasMemberDiscount } = priceData;
-
-  const grandTotalAmount = hasMemberDiscount 
-    ? priceAmount + (Math.max(0, quantity - 1) * standardAmount)
-    : priceAmount * quantity;
+  const { amount: priceAmount, standardAmount, display: displayPrice, isFree, hasMemberDiscount } = priceData || {
+    amount: 0, standardAmount: 0, display: 'Pricing unavailable', isFree: false, hasMemberDiscount: false,
+  };
+  const grandTotalAmount = priceAmount + Math.max(0, quantity - 1) * standardAmount;
 
   const handleCheckout = async () => {
     // If they aren't logged in, force them to login or register first so we know who bought the ticket!
@@ -215,7 +131,7 @@ export function EventTicketCard({ post }: { post: any }) {
         </div>
       </div>
 
-      {quantity > 1 && !isFree && (
+      {quantity > 1 && grandTotalAmount > 0 && (
         <>
           <div className="mb-6">
             <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">
@@ -247,7 +163,7 @@ export function EventTicketCard({ post }: { post: any }) {
           e.stopPropagation();
           handleCheckout();
         }}
-        disabled={loading}
+        disabled={loading || !priceData}
         className="w-full flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3.5 text-sm font-semibold text-white shadow-sm hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all relative z-20"
       >
         {loading ? (
@@ -257,7 +173,7 @@ export function EventTicketCard({ post }: { post: any }) {
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
             </svg>
-            {isFree ? 'Register for Free' : 'Purchase Ticket'}
+            {priceData && grandTotalAmount === 0 ? 'Register for Free' : 'Purchase Ticket'}
           </>
         )}
       </button>

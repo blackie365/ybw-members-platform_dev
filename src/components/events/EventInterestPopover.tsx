@@ -19,7 +19,7 @@ export interface EventInterestPrice {
   display: string;
   isFree: boolean;
   hasMemberDiscount: boolean;
-  source: "firestore" | "tag" | "default" | "none";
+  source: "metadata" | "firestore" | "tag" | "default" | "none";
 }
 
 export interface EventInterestPopoverProps {
@@ -526,7 +526,7 @@ export function EventInterestPopover({
               <div className="flex items-end justify-between gap-3 rounded-xl border border-stone-900/10 bg-white/85 p-3.5">
                 <div className="min-w-0">
                   <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-stone-500">
-                    {price.isFree ? "Free event" : "From"}
+                    {price.standardAmount === 0 ? "Free event" : "From"}
                   </p>
                   <div className="mt-1 flex items-baseline gap-2">
                     <p className="font-serif text-[26px] font-medium text-stone-900 leading-none">
@@ -611,7 +611,7 @@ export function EventInterestPopover({
               )}
             </div>
 
-            {price && price.amount > 0 && quantity > 1 && (
+            {price && totalAmountMinor > 0 && quantity > 1 && (
               <div className="flex items-center justify-between rounded-xl border border-dashed border-stone-900/10 px-3.5 py-2.5 text-[12px]">
                 <span className="text-stone-600">Total</span>
                 <span className="font-semibold text-stone-900 tabular-nums">
@@ -637,7 +637,7 @@ export function EventInterestPopover({
                 ) : (
                   <>
                     <CreditCard className="h-3.5 w-3.5" />
-                    {price?.isFree ? "Register for free" : paymentCta}
+                    {price && totalAmountMinor === 0 ? "Register for free" : paymentCta}
                   </>
                 )}
               </Button>
