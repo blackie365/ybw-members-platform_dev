@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { auth, currentUser } from '@clerk/nextjs/server';
 import { getMemberStore } from '@/features/members/server';
+import { getSinglePost } from '@/lib/ghost';
+import { isEventMember, resolveEventPrice } from '@/lib/event-pricing';
 import {
+  getPgEventStore,
   getPgEventAttendeeStore,
   getPgEventTicketStore,
 } from '@/features/events/server/pg-events-store';
@@ -13,16 +16,19 @@ export async function POST(request: Request) {
     const clerkUser = userId ? await currentUser() : null;
     const clerkEmail = clerkUser?.primaryEmailAddress?.emailAddress || '';
 
-    const body = await request.json();
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+    }
     const { 
-      postId, 
       postSlug, 
-      postTitle, 
-      priceAmount, 
-      standardAmount,
-      hasMemberDiscount,
       plan, 
-      cycle, 
+      cycle = 'monthly',
       quantity = 1,
       guestInfo = '',
       customerEmail = '',
@@ -43,13 +49,13 @@ export async function POST(request: Request) {
       if (!userId) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
       }
+      if (cycle !== 'monthly' && cycle !== 'annually') {
+        return NextResponse.json({ error: 'Invalid billing cycle.' }, { status: 400 });
+      }
 
       // Check if Stripe key is available
       if (!process.env.STRIPE_SECRET_KEY) {
-        console.warn('[STRIPE MOCK] No STRIPE_SECRET_KEY found. Running in mock mode.');
-        return NextResponse.json({ 
-          url: `/dashboard?success=mock_stripe_checkout_complete&reason=missing_key` 
-        });
+        return NextResponse.json({ error: 'Payments are temporarily unavailable.' }, { status: 503 });
       }
 
       // Initialize Stripe
@@ -75,7 +81,7 @@ export async function POST(request: Request) {
 
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ['card'],
-        ...(stripeCustomerId ? { customer: stripeCustomerId } : { customer_email: userEmail || undefined }),
+        ...(stripeCustomerId ? { customer: stripeCustomerId } : { customer_email: clerkEmail || undefined }),
         line_items: [{
           price: priceId,
           quantity: 1,
@@ -83,29 +89,54 @@ export async function POST(request: Request) {
         mode: 'subscription',
         success_url: `${cleanOrigin}/dashboard?success=subscription_active`,
         cancel_url: `${cleanOrigin}/membership`,
-        metadata: { userId, plan, cycle } // Stored so Stripe Webhooks can update Firebase later
+        metadata: { userId, plan, cycle }
       });
       return NextResponse.json({ url: session.url });
     }
 
     // Otherwise, the event-ticket checkout: guests are allowed. Email is required
     // so Stripe can send the receipt and we can record the RSVP.
-    if (!userEmail) {
-      return NextResponse.json({ error: 'Email address is required.' }, { status: 400 });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail) || userEmail.length > 254) {
+      return NextResponse.json({ error: 'A valid email address is required.' }, { status: 400 });
     }
 
-    // Check if Stripe key is available (but mock mode is still returned below if missing)
-    if (!process.env.STRIPE_SECRET_KEY) {
-      console.warn('[STRIPE MOCK] No STRIPE_SECRET_KEY found. Running in mock mode.');
-      return NextResponse.json({ 
-        url: `/news/${postSlug}?success=mock_stripe_checkout_complete&reason=missing_key` 
-      });
+    if (typeof postSlug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(postSlug) || postSlug.length > 200) {
+      return NextResponse.json({ error: 'Invalid event slug.' }, { status: 400 });
+    }
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
+      return NextResponse.json({ error: 'Quantity must be a whole number between 1 and 10.' }, { status: 400 });
+    }
+    if (typeof guestInfo !== 'string' || guestInfo.length > 500) {
+      return NextResponse.json({ error: 'Guest information must be at most 500 characters.' }, { status: 400 });
     }
 
-    // Initialize Stripe
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-      apiVersion: '2023-10-16' as any, // Using stable typing
-    });
+    // Never trust browser-supplied prices, discount flags, titles or post IDs.
+    const eventResult = await getPgEventStore().get(postSlug);
+    if (!eventResult.success) {
+      return NextResponse.json({ error: 'Event is unavailable for booking.' }, { status: 404 });
+    }
+    const event = eventResult.data;
+    if (event.ticketCardEnabled !== true || event.status !== 'published') {
+      return NextResponse.json({ error: 'This event is not open for booking.' }, { status: 409 });
+    }
+    const profileData = userId
+      ? await getMemberStore().getMemberByClerkId(userId, { includeInvisible: true })
+      : null;
+    const eligibleMember = Boolean(userId && isEventMember(profileData));
+    if (event.accessLevel === 'members-only' && !eligibleMember) {
+      return NextResponse.json({ error: 'Membership is required to book this event.' }, { status: 403 });
+    }
+    const post = event.price === undefined || !event.title
+      ? await getSinglePost(postSlug)
+      : null;
+    const pricing = resolveEventPrice(event, post?.tags || [], eligibleMember);
+    if (!pricing) {
+      return NextResponse.json({ error: 'Pricing is unavailable for this event.' }, { status: 409 });
+    }
+    const postId = post?.id || event.id || postSlug;
+    const postTitle = event.title || post?.title || postSlug;
+    const { amount: unitAmount, standardAmount, hasMemberDiscount } = pricing;
+    const totalAmount = unitAmount + (quantity - 1) * standardAmount;
 
     // We must use the absolute origin because Stripe requires a fully qualified URL for success/cancel redirects.
     const origin = process.env.NEXT_PUBLIC_SITE_URL || 'https://yorkshirebusinesswoman.co.uk';
@@ -113,23 +144,8 @@ export async function POST(request: Request) {
     // Ensure origin does not have a trailing slash
     const cleanOrigin = origin.replace(/\/$/, '');
 
-    if (!postSlug || typeof postSlug !== 'string') {
-      throw new Error('Invalid postSlug received');
-    }
-    if (!postTitle || typeof postTitle !== 'string') {
-      throw new Error('Invalid postTitle received');
-    }
-
-    const unitAmount = typeof priceAmount === 'number' ? priceAmount : Number(priceAmount);
-    if (!Number.isFinite(unitAmount)) {
-       throw new Error(`Invalid priceAmount received: ${priceAmount}`);
-    }
-    if (unitAmount < 0) {
-      throw new Error(`Invalid priceAmount received: ${priceAmount}`);
-    }
-
     // Handle FREE tickets (no Stripe required)
-    if (unitAmount === 0) {
+    if (totalAmount === 0) {
       // Try to look up a richer profile when a Clerk user exists; otherwise use
       // the display name/email from the request body.
       let attendeeName = displayName;
@@ -137,17 +153,12 @@ export async function POST(request: Request) {
       let attendeeCompany = '';
       let attendeeUid: string = userId || '';
       let attendeeKey: string = userId || '';
-      let profileData: any = null;
-
-      if (userId) {
-        profileData = await getMemberStore().getMemberByClerkId(userId);
-        if (profileData) {
-          if (profileData.firstName) {
-            attendeeName = `${profileData.firstName} ${profileData.lastName || ''}`.trim() || attendeeName;
-          }
-          attendeeImage = String(profileData.profileImage || '');
-          attendeeCompany = String(profileData.companyName || profileData['Company'] || '');
+      if (profileData) {
+        if (profileData.firstName) {
+          attendeeName = `${profileData.firstName} ${profileData.lastName || ''}`.trim() || attendeeName;
         }
+        attendeeImage = String(profileData.profileImage || '');
+        attendeeCompany = String(profileData.companyName || profileData['Company'] || '');
       }
 
       // For anonymous guests: use a stable email-based doc key so repeat RSVPs
@@ -157,7 +168,7 @@ export async function POST(request: Request) {
         attendeeKey = `guest:${emailKey}`;
       }
 
-      const ticketQty = parseInt(quantity) || 1;
+      const ticketQty = quantity;
       const emailNorm = userEmail.toLowerCase().trim();
       const nowIso = new Date().toISOString();
 
@@ -203,13 +214,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, free: true });
     }
 
-    const qty = parseInt(quantity) || 1;
+    // Missing payment configuration must not masquerade as a successful booking.
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return NextResponse.json({ error: 'Payments are temporarily unavailable.' }, { status: 503 });
+    }
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
+      apiVersion: '2023-10-16' as any,
+    });
+    const qty = quantity;
     const items = [];
 
     // Member discount only applies if there actually is a signed-in Clerk user
     // (so a matching membership profile exists) AND the event has a member rate.
     // Unauthenticated buyers always pay the standard rate for every ticket.
-    const canApplyMemberDiscount = Boolean(userId && hasMemberDiscount && qty > 1 && standardAmount);
+    const canApplyMemberDiscount = hasMemberDiscount && qty > 1;
 
     if (canApplyMemberDiscount) {
       // 1 Member ticket, remainder are standard guest tickets
@@ -225,20 +243,9 @@ export async function POST(request: Request) {
         price_data: { 
           currency: 'gbp', 
           product_data: { name: `Guest Ticket for: ${postTitle}` }, 
-          unit_amount: parseInt(standardAmount) 
+          unit_amount: standardAmount 
         },
         quantity: qty - 1,
-      });
-    } else if (qty > 1 && standardAmount && hasMemberDiscount && !userId) {
-      // Guest checkout with member-discount pricing on the event: treat every
-      // ticket at the standard (non-member) rate so the discount isn't leaked.
-      items.push({
-        price_data: { 
-          currency: 'gbp', 
-          product_data: { name: `Ticket for: ${postTitle}` }, 
-          unit_amount: typeof standardAmount === 'number' ? standardAmount : Number(standardAmount)
-        },
-        quantity: qty,
       });
     } else {
       // Just standard checkout
@@ -272,6 +279,6 @@ export async function POST(request: Request) {
 
   } catch (error: any) {
     console.error('Stripe API error:', error);
-    return NextResponse.json({ error: error.message || 'Failed to create checkout session.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create checkout session.' }, { status: 500 });
   }
 }

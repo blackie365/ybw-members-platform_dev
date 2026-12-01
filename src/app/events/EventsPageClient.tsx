@@ -20,9 +20,13 @@ import {
 } from "@/components/events/EventInterestPopover";
 import { getEventMetadata } from "@/app/actions/eventActions";
 
+import { useAuth } from "@/lib/AuthContext";
+import { isEventMember, resolveEventPrice } from "@/lib/event-pricing";
+
 const AUTO_TRIGGER_DELAY_MS = 5_000;
 
 export default function EventsPageClient({ initialEvents }: { initialEvents: Event[] }) {
+  const { user, profile } = useAuth();
   const events = useMemo<Event[]>(() => initialEvents || [], [initialEvents]);
   const upcoming = useMemo(
     () => events.filter((e) => new Date(e.endDate || e.startDate) >= new Date()),
@@ -66,39 +70,9 @@ export default function EventsPageClient({ initialEvents }: { initialEvents: Eve
           try {
             const meta = await getEventMetadata(ev.id);
             const data = meta?.data || undefined;
-            const enabled = data?.ticketCardEnabled === true;
-            const memberPriceMinor =
-              typeof data?.memberPrice === "number" ? data.memberPrice * 100 : undefined;
-            const standardPriceMinor =
-              typeof data?.price === "number" ? data.price * 100 : undefined;
-
-            if (
-              typeof standardPriceMinor === "number" ||
-              typeof memberPriceMinor === "number"
-            ) {
-              const standard = typeof standardPriceMinor === "number" ? standardPriceMinor : 0;
-              const member =
-                typeof memberPriceMinor === "number" ? memberPriceMinor : standard;
-              const isFree = enabled && member === 0 && standard === 0;
-              const display = isFree
-                ? "Free"
-                : new Intl.NumberFormat("en-GB", {
-                    style: "currency",
-                    currency: "GBP",
-                    maximumFractionDigits: 2,
-                  }).format((member || standard) / 100);
-              out[ev.id] = {
-                amount: member || standard,
-                standardAmount: standard,
-                display,
-                isFree,
-                hasMemberDiscount:
-                  typeof memberPriceMinor === "number" &&
-                  typeof standardPriceMinor === "number" &&
-                  memberPriceMinor < standardPriceMinor,
-                source: "firestore",
-              };
-            }
+            if (data?.ticketCardEnabled !== true || data.status !== "published") return;
+            const price = resolveEventPrice(data, [], Boolean(user && profile && isEventMember({ ...profile })));
+            if (price) out[ev.id] = price;
           } catch (err) {
             console.warn(`Failed to resolve metadata for ${ev.id}`, err);
           }
@@ -113,7 +87,7 @@ export default function EventsPageClient({ initialEvents }: { initialEvents: Eve
     return () => {
       cancelled = true;
     };
-  }, [events]);
+  }, [events, profile, user]);
 
   // Soft auto-trigger: once, after a short dwell, only for the most upcoming event.
   // Query param ?preview_popup=1 bypasses this and shows immediately (with memory cleared).
