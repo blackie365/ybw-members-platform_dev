@@ -14,6 +14,7 @@ import {
   Star,
   Sparkles,
   Users,
+  BookMarked,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -204,6 +205,12 @@ export default function AdminMagazinePage() {
             <Button variant="outline" onClick={load} className="gap-2 h-12">
               <Loader2 className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               Refresh
+            </Button>
+            <Button variant="outline" className="gap-2 h-12" asChild>
+              <Link href="/admin/magazine/digital-editions">
+                <BookMarked className="h-4 w-4" />
+                Digital Editions
+              </Link>
             </Button>
             <Button className="bg-accent hover:bg-accent/90 text-white gap-2 h-12 px-6" asChild>
               <Link href="/admin/magazine/builder/new">

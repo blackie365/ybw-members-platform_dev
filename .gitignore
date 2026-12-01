@@ -35,6 +35,9 @@ tsconfig.typecheck.tsbuildinfo
 
 # VPS-style local storage backend (dev writes, prod uses STORAGE_VPS_ROOT)
 .uploads/
+.flipbook-jobs/
+# Production keeps job state at the app root (dirname of STORAGE_VPS_ROOT).
+/flipbook-jobs/
 
 # Generated flipbook assets (page images + PDFs); rebuild with
 # `pnpm magazine:pdf-to-flipbook`. Commit only the source PDFs, if anything.
