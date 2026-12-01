@@ -1,0 +1,12 @@
+# Every morning at 08:00 UK local time, before the working day. Persistent=true
+# catches up if the machine was off when the trigger would have fired.
+[Unit]
+Description=YBW daily disk check timer (08:00 Europe/London)
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Europe/London
+Persistent=true
+Unit=ybw-disk-check.service
+
+[Install]
+WantedBy=timers.target
