@@ -14,6 +14,7 @@ next.user-config.*
 # Common ignores
 node_modules
 .next/
+.next-flipbook/
 .DS_Store
 .vercel
 serviceAccountKey.json
@@ -34,6 +35,10 @@ tsconfig.typecheck.tsbuildinfo
 
 # VPS-style local storage backend (dev writes, prod uses STORAGE_VPS_ROOT)
 .uploads/
+
+# Generated flipbook assets (page images + PDFs); rebuild with
+# `pnpm magazine:pdf-to-flipbook`. Commit only the source PDFs, if anything.
+public/uploads/
 
 # clerk configuration (can include secrets)
 /.clerk/

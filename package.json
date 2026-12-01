@@ -4,11 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:flipbook": "FLIPBOOK_LOCAL_PREVIEW=1 next dev --hostname localhost --port 3001",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "magazine:pdf-to-reader": "tsx scripts/legacy/pdf-to-reader.ts",
+    "magazine:pdf-to-flipbook": "tsx scripts/magazine/pdf-to-flipbook.ts",
+    "magazine:batch": "tsx scripts/magazine/batch-convert.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
@@ -79,6 +82,8 @@
     "next": "15.5.19",
     "next-themes": "^0.4.6",
     "node-fetch": "^3.3.2",
+    "page-flip": "^2.0.7",
+    "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.0",
     "react": "19.2.6",

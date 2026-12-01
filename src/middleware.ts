@@ -2,6 +2,7 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { isFlipbookPreviewPath, isLocalFlipbookPreview } from "@/lib/flipbook-local";
 
 const PAGE_LIMIT = 600;
 const PAGE_WINDOW_MS = 60_000;
@@ -242,6 +243,17 @@ export default function middleware(
   | NextResponse
   | Response
   | Promise<NextResponse | Response> {
+  if (isLocalFlipbookPreview()) {
+    if (!['localhost', '[::1]'].includes(req.nextUrl.hostname)) {
+      return new NextResponse(null, { status: 404 });
+    }
+    if (req.nextUrl.pathname === '/') {
+      return NextResponse.redirect(new URL('/magazine/flip', req.url));
+    }
+    return isFlipbookPreviewPath(req.nextUrl.pathname)
+      ? NextResponse.next()
+      : new NextResponse(null, { status: 404 });
+  }
   const res = base(req, evt) as
     | NextResponse
     | Response

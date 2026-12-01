@@ -6,7 +6,7 @@ const compat = new FlatCompat({
 
 module.exports = [
   {
-    ignores: ['.next/**', '.vercel/**', 'node_modules/**', '.trae*/**'],
+    ignores: ['.next/**', '.next-flipbook/**', '.vercel/**', 'node_modules/**', '.trae*/**'],
   },
   ...compat.extends('next/core-web-vitals'),
   {
