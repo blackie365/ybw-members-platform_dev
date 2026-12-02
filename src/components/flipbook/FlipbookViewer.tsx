@@ -37,6 +37,20 @@ function pageFromUrl(pageCount: number): number {
   return Math.min(pageCount, Math.max(1, Math.round(raw)));
 }
 
+/**
+ * Stop page-flip's pointer handlers on the book from seeing events aimed at a
+ * link. `clickEventForward` already does this for <a>/<button>, but this keeps
+ * the link usable if that setting changes and stops the click bubbling into
+ * any future page-level handler.
+ */
+function keepLinkClickable(el: HTMLElement) {
+  const swallow = (event: Event) => event.stopPropagation();
+  el.addEventListener('mousedown', swallow);
+  el.addEventListener('pointerdown', swallow);
+  el.addEventListener('touchstart', swallow, { passive: true });
+  el.addEventListener('click', swallow);
+}
+
 export default function FlipbookViewer({ manifest }: FlipbookViewerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -152,6 +166,7 @@ export default function FlipbookViewer({ manifest }: FlipbookViewerProps) {
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
           }
+          keepLinkClickable(link);
           pageEl.appendChild(link);
         }
 
@@ -162,10 +177,13 @@ export default function FlipbookViewer({ manifest }: FlipbookViewerProps) {
           badge.href = page.ad.href;
           badge.title = page.ad.house ? 'Advertise in Yorkshire BusinessWoman' : `Visit ${page.ad.label}`;
           badge.textContent = page.ad.house ? 'Advertise with us' : `Ad · ${page.ad.label}`;
+          // Bottom corners usually carry the advertiser's printed phone,
+          // email and web address, so the badge sits at the top-right instead,
+          // clear of the folio (which is ~3% from the top on some pages).
           badge.style.cssText = [
             'position:absolute',
             'right:3%',
-            'bottom:3%',
+            'top:7%',
             'z-index:6',
             'display:inline-flex',
             'align-items:center',
@@ -186,9 +204,7 @@ export default function FlipbookViewer({ manifest }: FlipbookViewerProps) {
             'backdrop-filter:blur(4px)',
           ].join(';');
           // Stop the badge click from also starting a page turn underneath it.
-          const swallow = (event: Event) => event.stopPropagation();
-          badge.addEventListener('pointerdown', swallow);
-          badge.addEventListener('click', swallow);
+          keepLinkClickable(badge);
           if (!/^(mailto:|tel:)/i.test(page.ad.href)) {
             badge.target = '_blank';
             badge.rel = 'noopener noreferrer';
@@ -228,8 +244,16 @@ export default function FlipbookViewer({ manifest }: FlipbookViewerProps) {
         maxShadowOpacity: 0.45,
         flippingTime: 750,
         drawShadow: true,
-        showPageCorners: true,
-        clickEventForward: false,
+        // page-flip treats a diagonal/5 square at each outer corner as the
+        // page-turn zone (~560px on a magazine page). With the hover preview
+        // on, reaching for a printed link or the ad badge near an edge folded
+        // the corner over the link and moved it out from under the cursor.
+        // Turning still works by clicking the page or dragging a corner.
+        showPageCorners: false,
+        // Let clicks on <a>/<button> inside a page through to the element
+        // instead of starting a page turn. Without this, tapping an ad link
+        // opened the advertiser and flipped the magazine at the same time.
+        clickEventForward: true,
         startPage: initial - 1,
       });
       instance.loadFromHTML(pageEls);
