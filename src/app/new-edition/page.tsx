@@ -13,7 +13,11 @@ import { deriveIssueSlug } from '@/features/magazine/domain/builder-to-reader';
 import { listFlipbooks } from '@/features/flipbook/server/manifest';
 import { findFlipbookForIssue } from '@/features/flipbook/domain/match';
 
-export const revalidate = 600;
+// This page represents the publication's *current* edition and depends on
+// live Postgres rows, disk-based flipbook manifests, and Ghost content. A
+// 10-minute ISR window makes freshly uploaded editions look "stuck" even when
+// the conversion finished successfully, so render it dynamically.
+export const dynamic = 'force-dynamic';
 
 /**
  * Resolving the live issue is needed twice per request: once by `generateMetadata()`

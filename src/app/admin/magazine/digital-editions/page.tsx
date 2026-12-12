@@ -288,7 +288,9 @@ export default function DigitalEditionsAdminPage() {
         <div>
           <h1 className="text-3xl font-serif font-bold">Digital Editions</h1>
           <p className="mt-1 text-muted-foreground">
-            Upload the print PDF and the page-turning edition publishes itself.
+            Upload the print PDF and the page-turning edition publishes itself. To
+            make it appear on <code>/new-edition</code>, keep the upload month or
+            slug aligned with the live issue in the editor.
           </p>
         </div>
         <Button variant="outline" onClick={refresh} className="h-11 gap-2" disabled={loading}>
@@ -461,23 +463,30 @@ export default function DigitalEditionsAdminPage() {
               </div>
 
               {activeJob.status === "done" ? (
-                <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <Button asChild className="gap-2 bg-black text-white hover:bg-zinc-800">
-                    <a
-                      href={`/magazine/flip/${activeJob.slug}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                      Open the edition
-                    </a>
-                  </Button>
-                  <Button variant="outline" asChild>
-                    <Link href="/new-edition" target="_blank" rel="noopener noreferrer">
-                      Check /new-edition
-                    </Link>
-                  </Button>
-                </div>
+                <>
+                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                    <Button asChild className="gap-2 bg-black text-white hover:bg-zinc-800">
+                      <a
+                        href={`/magazine/flip/${activeJob.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                        Open the edition
+                      </a>
+                    </Button>
+                    <Button variant="outline" asChild>
+                      <Link href="/new-edition" target="_blank" rel="noopener noreferrer">
+                        Check /new-edition
+                      </Link>
+                    </Button>
+                  </div>
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    If <code>/new-edition</code> still shows the previous issue,
+                    set the matching issue live in the editor or use the same
+                    publish month / slug here.
+                  </p>
+                </>
               ) : null}
 
               {activeJob.error ? (
