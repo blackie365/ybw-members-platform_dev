@@ -21,6 +21,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import { slugifyFlipbook } from "@/features/flipbook/domain/slug";
 
@@ -38,6 +45,7 @@ type JobStatus = "queued" | "running" | "done" | "failed";
 
 interface FlipbookJob {
   id: string;
+  issueId?: string;
   slug: string;
   label: string;
   subtitle?: string;
@@ -51,11 +59,21 @@ interface FlipbookJob {
   log?: string;
 }
 
+interface MagazineIssueSummary {
+  id: string;
+  title: string;
+  publishDate?: string;
+  isLatest: boolean;
+  expectedSlug: string;
+}
+
 interface FlipbookState {
   editions: EditionSummary[];
   jobs: FlipbookJob[];
   converter: { ok: boolean; error?: string };
   activeJobId: string | null;
+  issues: MagazineIssueSummary[];
+  liveIssueId: string | null;
 }
 
 function suggestSlug(label: string): string {
@@ -68,6 +86,13 @@ function formatMonth(value?: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
+function monthKey(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
 }
 
 function StatusBadge({ status }: { status: JobStatus }) {
@@ -101,6 +126,8 @@ export default function DigitalEditionsAdminPage() {
     jobs: [],
     converter: { ok: true },
     activeJobId: null,
+    issues: [],
+    liveIssueId: null,
   });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -111,6 +138,7 @@ export default function DigitalEditionsAdminPage() {
   const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [subtitle, setSubtitle] = useState("");
   const [ads, setAds] = useState("");
+  const [issueId, setIssueId] = useState("");
   const [watchId, setWatchId] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<FlipbookJob | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,6 +156,8 @@ export default function DigitalEditionsAdminPage() {
         jobs: json.jobs ?? [],
         converter: json.converter ?? { ok: false },
         activeJobId: json.activeJobId ?? null,
+        issues: json.issues ?? [],
+        liveIssueId: json.liveIssueId ?? null,
       });
       if (json.activeJobId) {
         setWatchId((current) => current ?? json.activeJobId);
@@ -189,6 +219,37 @@ export default function DigitalEditionsAdminPage() {
     };
   }, [watchId, refresh]);
 
+  useEffect(() => {
+    if (issueId && state.issues.some((issue) => issue.id === issueId)) return;
+    const fallbackId = state.liveIssueId ?? state.issues[0]?.id ?? "";
+    if (fallbackId) setIssueId(fallbackId);
+  }, [issueId, state.issues, state.liveIssueId]);
+
+  const selectedIssue =
+    state.issues.find((issue) => issue.id === issueId) ??
+    null;
+  const matchesSelectedIssueBySlug =
+    Boolean(selectedIssue?.expectedSlug) &&
+    selectedIssue?.expectedSlug === slug.trim();
+  const matchesSelectedIssueByMonth =
+    Boolean(selectedIssue?.publishDate) &&
+    monthKey(selectedIssue?.publishDate) === monthKey(publishDate);
+  const matchesSelectedIssue = matchesSelectedIssueBySlug || matchesSelectedIssueByMonth;
+  const readyToPublish =
+    Boolean(file) &&
+    Boolean(label.trim()) &&
+    Boolean(slug.trim()) &&
+    Boolean(issueId) &&
+    matchesSelectedIssue;
+
+  useEffect(() => {
+    if (!selectedIssue?.publishDate) return;
+    const nextDate = String(selectedIssue.publishDate).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      setPublishDate(nextDate);
+    }
+  }, [selectedIssue?.id, selectedIssue?.publishDate]);
+
   const handleLabelChange = (value: string) => {
     setLabel(value);
     if (!slugEdited) setSlug(suggestSlug(value));
@@ -213,6 +274,14 @@ export default function DigitalEditionsAdminPage() {
       toast.error("Add a slug.");
       return;
     }
+    if (!issueId) {
+      toast.error("Choose which issue this PDF belongs to.");
+      return;
+    }
+    if (!matchesSelectedIssue) {
+      toast.error("Use the same month or matching slug as the issue you selected.");
+      return;
+    }
     if (file.size > 250 * 1024 * 1024) {
       toast.error("The PDF is larger than the 250 MB limit.");
       return;
@@ -225,6 +294,7 @@ export default function DigitalEditionsAdminPage() {
       form.append("label", label.trim());
       form.append("slug", slug.trim());
       form.append("publishDate", publishDate);
+      form.append("issueId", issueId);
       if (subtitle.trim()) form.append("subtitle", subtitle.trim());
       if (ads.trim()) form.append("ads", ads.trim());
 
@@ -288,9 +358,8 @@ export default function DigitalEditionsAdminPage() {
         <div>
           <h1 className="text-3xl font-serif font-bold">Digital Editions</h1>
           <p className="mt-1 text-muted-foreground">
-            Upload the print PDF and the page-turning edition publishes itself. To
-            make it appear on <code>/new-edition</code>, keep the upload month or
-            slug aligned with the live issue in the editor.
+            Pick the issue first, then upload the print PDF. When the conversion
+            finishes, that issue can take over <code>/new-edition</code> automatically.
           </p>
         </div>
         <Button variant="outline" onClick={refresh} className="h-11 gap-2" disabled={loading}>
@@ -317,6 +386,58 @@ export default function DigitalEditionsAdminPage() {
           </div>
 
           <form onSubmit={handleUpload} className="space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="edition-issue">Issue to publish</Label>
+              <Select value={issueId} onValueChange={setIssueId}>
+                <SelectTrigger id="edition-issue" className="h-12">
+                  <SelectValue placeholder="Choose the issue this PDF belongs to" />
+                </SelectTrigger>
+                <SelectContent>
+                  {state.issues.map((issue) => (
+                    <SelectItem key={issue.id} value={issue.id}>
+                      {issue.title}{issue.isLatest ? " (currently live)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                The converter will promote this issue after a successful upload, so
+                you do not have to set it live separately.
+              </p>
+            </div>
+
+            {selectedIssue ? (
+              <div className="rounded-lg border bg-muted/30 p-4 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{selectedIssue.title}</span>
+                  {selectedIssue.isLatest ? (
+                    <Badge variant="outline" className="border-accent/30 text-accent">
+                      Currently live
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">Will become live after conversion</Badge>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Expected month: <strong>{formatMonth(selectedIssue.publishDate)}</strong>
+                  {" · "}
+                  Expected issue slug: <code>{selectedIssue.expectedSlug || "—"}</code>
+                </p>
+                <p className="mt-2 text-xs">
+                  {matchesSelectedIssue ? (
+                    <span className="text-emerald-700">
+                      This upload lines up with the selected issue by{" "}
+                      {matchesSelectedIssueBySlug ? "slug" : "month"}.
+                    </span>
+                  ) : (
+                    <span className="text-amber-700">
+                      Update the upload month or slug so it matches this issue.
+                    </span>
+                  )}
+                </p>
+              </div>
+            ) : null}
+
             <div className="space-y-2">
               <Label htmlFor="edition-pdf">Magazine PDF</Label>
               <Input
@@ -354,8 +475,7 @@ export default function DigitalEditionsAdminPage() {
                   required
                 />
                 <p className="text-xs text-muted-foreground">
-                  Used in the viewer URL. Leave the suggested value unless the issue in the editor
-                  has a different slug.
+                  Used in the viewer URL. This must match the selected issue by slug or by month.
                 </p>
               </div>
             </div>
@@ -371,7 +491,7 @@ export default function DigitalEditionsAdminPage() {
                   required
                 />
                 <p className="text-xs text-muted-foreground">
-                  Use the same month as the issue in the editor so /new-edition picks it up.
+                  Keep this in the same month as the selected issue.
                 </p>
               </div>
               <div className="space-y-2">
@@ -404,7 +524,7 @@ export default function DigitalEditionsAdminPage() {
 
             <Button
               type="submit"
-              disabled={uploading || busy || !state.converter.ok}
+              disabled={uploading || busy || !state.converter.ok || !readyToPublish}
               className="h-12 w-full gap-2 bg-accent text-white hover:bg-accent/90"
             >
               {uploading ? (
@@ -422,7 +542,7 @@ export default function DigitalEditionsAdminPage() {
 
             <p className="text-xs text-muted-foreground">
               Rendering takes roughly 3–6 minutes. You can leave this page — the conversion
-              continues on the server.
+              continues on the server, and the selected issue is promoted when the flipbook finishes.
             </p>
           </form>
         </Card>
@@ -520,7 +640,7 @@ export default function DigitalEditionsAdminPage() {
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
                     2
                   </span>
-                  Upload it here with the issue label and publish month.
+                  Choose the issue you are publishing, then upload the matching PDF here.
                 </li>
                 <li className="flex gap-3">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
@@ -532,8 +652,7 @@ export default function DigitalEditionsAdminPage() {
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
                     4
                   </span>
-                  Set the issue live in the editor. /new-edition links to the flipbook
-                  automatically when the slug or publish month matches.
+                  When the conversion succeeds, that issue becomes the live edition automatically.
                 </li>
               </ol>
               <p className="mt-5 rounded-md bg-amber-50 p-3 text-xs text-amber-800">

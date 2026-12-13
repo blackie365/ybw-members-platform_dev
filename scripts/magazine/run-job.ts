@@ -27,6 +27,27 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+async function promoteLinkedIssue(job: Awaited<ReturnType<typeof readJob>>): Promise<void> {
+  if (!job?.issueId) return;
+
+  const { getMagazineReadStore } = await import('../../src/features/magazine/server/read-store');
+  const { getMagazineWriteStore } = await import('../../src/features/magazine/server/write-store');
+
+  const issue = await getMagazineReadStore().getMagazineIssue(String(job.issueId));
+  if (!issue) {
+    throw new Error(`Linked magazine issue ${job.issueId} no longer exists.`);
+  }
+
+  const writeStore = getMagazineWriteStore();
+  await writeStore.updateIssue(String(job.issueId), {
+    published: true,
+    updatedAt: new Date().toISOString(),
+  });
+  await writeStore.setFeaturedFlipbookIssue(String(job.issueId));
+  await writeStore.setLatestIssue(String(job.issueId));
+  console.log(`[run-job] ${timestamp()} promoted issue ${job.issueId} after flipbook success`);
+}
+
 async function main(): Promise<void> {
   const jobDir = process.argv[2];
   if (!jobDir) fail('No job directory supplied.');
@@ -89,6 +110,8 @@ async function main(): Promise<void> {
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
       pageCount?: number;
     };
+
+    await promoteLinkedIssue(job);
 
     await updateJob(job.id, {
       status: 'done',

@@ -59,11 +59,13 @@ export async function generateMetadata(): Promise<Metadata> {
   const description =
     String(liveIssue.description || '').trim() ||
     'Read the latest Yorkshire BusinessWoman edition online in a polished magazine presentation.';
+  const flipbooks = await listFlipbooks();
+  const liveFlipbook = findFlipbookForIssue(liveIssue, flipbooks);
   // Left relative on purpose: the root layout's `metadataBase` turns it into the
   // absolute URL that social crawlers require.
   const coverImage = liveIssue.coverImage
     ? fixMagazineImageUrl(liveIssue.coverImage, liveIssue.publishDate || '')
-    : '';
+    : (liveFlipbook?.coverImage || '');
 
   return {
     // `absolute` because the root layout template appends " | Yorkshire BusinessWoman"
@@ -268,7 +270,7 @@ export default async function NewEditionPage() {
   // defeating the Next image cache, the 1-year minimumCacheTTL and any CDN cache.
   const liveCoverImage = liveIssue.coverImage
     ? fixMagazineImageUrl(liveIssue.coverImage, liveIssue.publishDate || '')
-    : '';
+    : (liveFlipbook?.coverImage || '');
   const featuredEditionUrl = (() => {
     const slug = deriveIssueSlug({
       id: String(liveIssue.id || ''),

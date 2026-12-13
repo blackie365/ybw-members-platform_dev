@@ -17,6 +17,7 @@ export type FlipbookJobStatus = 'queued' | 'running' | 'done' | 'failed';
 
 export interface FlipbookJob {
   id: string;
+  issueId?: string;
   slug: string;
   label: string;
   subtitle?: string;
@@ -89,6 +90,7 @@ export interface PreparedJob {
 }
 
 export async function prepareJob(input: {
+  issueId?: string;
   slug: string;
   label: string;
   subtitle?: string;
@@ -102,6 +104,7 @@ export async function prepareJob(input: {
 
   const job: FlipbookJob = {
     id,
+    ...(input.issueId ? { issueId: input.issueId } : {}),
     slug: input.slug,
     label: input.label,
     ...(input.subtitle ? { subtitle: input.subtitle } : {}),
