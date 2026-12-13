@@ -19,12 +19,38 @@ import {
 import { listFlipbooks } from '@/features/flipbook/server/manifest';
 import { isValidFlipbookSlug, slugifyFlipbook } from '@/features/flipbook/domain/slug';
 import { parseAdLinks } from '@/features/flipbook/domain/ads';
+import { getMagazineReadStore } from '@/features/magazine/server/read-store';
+import { deriveIssueSlug } from '@/features/magazine/domain/builder-to-reader';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 const MAX_PDF_BYTES = 250 * 1024 * 1024;
+
+function monthKey(value: unknown): string {
+  const date = new Date(String(value || ''));
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+}
+
+function summarizeIssue(issue: any) {
+  const expectedSlug = deriveIssueSlug({
+    id: String(issue?.id || ''),
+    title: String(issue?.title || ''),
+    ghostSyncTag: String(issue?.ghostSyncTag || ''),
+    readerEditionSlug: String(issue?.readerEditionSlug || ''),
+    slug: String(issue?.slug || ''),
+  }).trim().toLowerCase();
+
+  return {
+    id: String(issue?.id || ''),
+    title: String(issue?.title || 'Untitled issue'),
+    publishDate: String(issue?.publishDate || ''),
+    isLatest: Boolean(issue?.isLatest),
+    expectedSlug,
+  };
+}
 
 export async function GET() {
   const guard = await requireFlipbookAdmin();
@@ -33,12 +59,16 @@ export async function GET() {
   }
 
   await reconcileJobs();
-  const [editions, jobs, converter, active] = await Promise.all([
+  const [editions, jobs, converter, active, issues] = await Promise.all([
     listFlipbooks(),
     listJobs(12),
     converterStatus(),
     findActiveJob(),
+    getMagazineReadStore().getMagazineIssues(),
   ]);
+
+  const normalizedIssues = issues.map(summarizeIssue);
+  const liveIssue = normalizedIssues.find((issue) => issue.isLatest) ?? null;
 
   return NextResponse.json({
     success: true,
@@ -46,6 +76,8 @@ export async function GET() {
     jobs,
     converter,
     activeJobId: active?.id ?? null,
+    issues: normalizedIssues,
+    liveIssueId: liveIssue?.id ?? null,
   });
 }
 
@@ -115,6 +147,54 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const issueId = String(form.get('issueId') || '').trim();
+  if (!issueId) {
+    return NextResponse.json(
+      { success: false, error: 'Choose which magazine issue this PDF belongs to.' },
+      { status: 400 },
+    );
+  }
+
+  const issue = await getMagazineReadStore().getMagazineIssue(issueId);
+  if (!issue) {
+    return NextResponse.json(
+      { success: false, error: 'That magazine issue no longer exists. Refresh and try again.' },
+      { status: 404 },
+    );
+  }
+
+  const normalizedIssue = summarizeIssue(issue);
+  const matchesSlug = normalizedIssue.expectedSlug
+    ? normalizedIssue.expectedSlug === slug
+    : false;
+  const matchesMonth = normalizedIssue.publishDate
+    ? monthKey(normalizedIssue.publishDate) === monthKey(publishDate)
+    : false;
+
+  if (!matchesSlug && !matchesMonth) {
+    const cues = [
+      normalizedIssue.publishDate
+        ? `publish month ${new Date(normalizedIssue.publishDate).toLocaleDateString('en-GB', {
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        })}`
+        : '',
+      normalizedIssue.expectedSlug ? `issue slug ${normalizedIssue.expectedSlug}` : '',
+    ].filter(Boolean);
+
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          `This PDF does not line up with “${normalizedIssue.title}”. ` +
+          `Use the same month or matching slug so /new-edition can switch automatically.` +
+          (cues.length > 0 ? ` Expected ${cues.join(' or ')}.` : ''),
+      },
+      { status: 409 },
+    );
+  }
+
   const parsedAds = parseAdLinks(String(form.get('ads') || ''));
   if (!parsedAds.ok) {
     return NextResponse.json({ success: false, error: parsedAds.error }, { status: 400 });
@@ -152,6 +232,7 @@ export async function POST(req: NextRequest) {
   }
 
   const prepared = await prepareJob({
+    issueId,
     slug,
     label,
     ...(subtitle ? { subtitle } : {}),
